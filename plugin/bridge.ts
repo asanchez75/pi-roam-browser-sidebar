@@ -1,3 +1,4 @@
+import type { SessionId } from "@earendil-works/pi-roam/v1";
 import type { Request } from "./contract.ts";
 import { EXTENSION_ORIGIN } from "./plugin.ts";
 
@@ -5,7 +6,13 @@ import { EXTENSION_ORIGIN } from "./plugin.ts";
 export const framed = typeof window !== "undefined" && window.parent !== window;
 
 /** Asks the sidebar around this page; the browser delivers the message to the extension's origin alone. */
-export function askExtension(id: string, request: Request): Promise<{ readonly ok: boolean; readonly body: string }> {
+export function askExtension(one: {
+	readonly id: string;
+	readonly session: SessionId;
+	readonly chat: string;
+	readonly request: Request;
+}): Promise<{ readonly ok: boolean; readonly body: string }> {
+	const { id, request } = one;
 	return new Promise((resolve) => {
 		const finish = (answer: { readonly ok: boolean; readonly body: string }) => {
 			clearTimeout(timer);
@@ -21,11 +28,15 @@ export function askExtension(id: string, request: Request): Promise<{ readonly o
 			);
 		};
 		const timer = setTimeout(
-			() => finish({ ok: false, body: "The sidebar didn't answer." }),
+			() => {
+				// The agent is told it failed: a question still waiting for its turn must not be acted on later.
+				cancelInExtension(id);
+				finish({ ok: false, body: "Nobody answered in the sidebar in time." });
+			},
 			request.action === "read" || request.action === "tabs" ? 25_000 : 135_000,
 		);
 		window.addEventListener("message", heard);
-		window.parent.postMessage({ type: "sidebar:ask", id, request }, EXTENSION_ORIGIN);
+		window.parent.postMessage({ type: "sidebar:ask", ...one }, EXTENSION_ORIGIN);
 	});
 }
 
@@ -53,9 +64,11 @@ export function onDisconnect(leave: () => Promise<string | undefined>): () => vo
 	return () => window.removeEventListener("message", heard);
 }
 
-/** Tells the sidebar which chat shows, so it opens there next time. */
-export function tellWhere(): void {
-	window.parent.postMessage({ type: "sidebar:at", path: location.pathname }, EXTENSION_ORIGIN);
+/** Tells the sidebar which chat shows, so it opens there next time and knows whose tab is the one in front. */
+export function tellWhere(session: SessionId): () => void {
+	const at = { type: "sidebar:at", session, path: location.pathname };
+	window.parent.postMessage(at, EXTENSION_ORIGIN);
+	return () => window.parent.postMessage({ type: "sidebar:left", session }, EXTENSION_ORIGIN);
 }
 
 /** Tells the sidebar the agent no longer waits for request `id`: it must not act on it any more. */

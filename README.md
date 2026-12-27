@@ -1,6 +1,6 @@
 # Pi Roam Sidebar for Chrome
 
-Your Pi Roam chat in Chrome's side panel. The chat open there can read and act in the tabs you share.
+Your Pi Roam chat in Chrome's side panel. Your sessions can read and act in the tabs you share.
 
 ## Install
 
@@ -20,19 +20,25 @@ Open a session in the sidebar and ask about "this page". **Sees** chooses this t
 
 **and** chooses what it does: acts if I say yes (default), acts freely, or only reads.
 
+Every session can use the browser while the sidebar is open and connected, whichever chat it shows: switch chats and the
+others go on. With **this tab**, the chat shown means the tab in front; one in the background keeps the tab it last worked
+in (or the one in front when you left it), and opens new tabs behind yours. Questions name the chat that asks and come one
+at a time. Closing the sidebar or pressing Disconnect stops them all.
+
 Reading: `tabs` (list) and `read` (text, HTML, or the page's controls). Acting: `interact` (click, fill, press, scroll,
 edit or remove elements) and `navigate` (open, go, back, forward, reload, activate, close). Chrome keeps extensions out
 of its own pages and the Web Store; PDFs, canvas apps and sleeping tabs may give nothing.
 
 ## Safety
 
-- Only the chat shown in the sidebar can read, and only while nobody but you can open that session.
+- Any of your sessions can use the browser, also one you never opened in the sidebar, but only while nobody but you can
+  open that session.
 - Only this extension's fixed ID may frame Pi. Only a Pi on this computer can be connected.
 - Password, hidden and secret-looking fields are masked in HTML; addresses lose their query. Anything visible on the page
   is not masked.
 - Never, in any mode: typing passwords, one-time codes or card details, choosing files, Pi's own local pages, addresses
   other than http(s).
-- "Allow everything on <site>" lasts until the sidebar closes. "Acts freely" stays on until you change it.
+- "Allow this chat everything on <site>" is for that chat alone and lasts until the sidebar closes. "Acts freely" stays on until you change it.
 - What is read goes to your model provider and stays in the session's transcript.
 - **Remaining risk:** a page can contain text written to trick the agent, and the agent may have a shell. It is told to
   distrust pages; that is not a barrier. Keep "acts if I say yes", and for untrusted sites use a session with the coding tools switched off.

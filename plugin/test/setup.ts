@@ -10,9 +10,16 @@ import { BACKGROUND_CONTEXT as context, SIGN_IN_STORAGE } from "@earendil-works/
 import { CodingApp } from "@earendil-works/pi-roam/v1/coding";
 import { Things } from "@earendil-works/pi-roam/v1/server";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
-import { owner, TEST_MODEL_PROVIDER, targetPath, testHarness, testServer } from "@earendil-works/pi-roam/v1/testing";
+import {
+	owner,
+	TEST_MODEL_PROVIDER,
+	type TestHarness,
+	targetPath,
+	testHarness,
+	testServer,
+} from "@earendil-works/pi-roam/v1/testing";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-roam/v1/worker";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { EXTENSION_ORIGIN } from "../plugin.ts";
 
 const SOURCE = fileURLToPath(new URL("../", import.meta.url));
@@ -58,8 +65,6 @@ export async function start(t: TestContext) {
 	t.after(() => rm(profile, { recursive: true, force: true }));
 	const server = await testServer({ plugins: [root, TEST_MODEL_PROVIDER] }, context);
 	t.after(() => server.close(context));
-	const harness = await testHarness(server, { plugins: [root] }, context);
-	t.after(() => harness.close(context));
 	const executablePath = process.env.CHROMIUM_BIN;
 	const browser = await chromium.launchPersistentContext(profile, {
 		channel: executablePath === undefined ? "chromium" : undefined,
@@ -68,8 +73,13 @@ export async function start(t: TestContext) {
 	});
 	t.after(() => browser.close());
 
-	/** What the agent receives from `code`, a script it runs in code mode. */
-	const agent = async (code: string) => {
+	/** A session of its own and its agent: `agent(code)` is what the agent receives from a script it runs in code mode. */
+	const session = async () => {
+		const harness = await testHarness(server, { plugins: [root] }, context);
+		t.after(() => harness.close(context));
+		return { harness, workspace: harness.workspace, agent: (code: string) => run(harness, code) };
+	};
+	const run = async (harness: TestHarness, code: string) => {
 		harness.respond([
 			fauxAssistantMessage(
 				[
@@ -102,8 +112,10 @@ export async function start(t: TestContext) {
 		);
 		return { token: issued.token, pi: await (await ctx.get(Things, {})).pi({}, ctx) };
 	}, context);
-	const { workspace } = harness;
-	const path = targetPath([pi, workspace], { kind: "workspace", workspace }, { kind: "app", app: CodingApp });
+	const { harness, workspace, agent } = await session();
+	const pathOf = (of: typeof workspace) =>
+		targetPath([pi, of], { kind: "workspace", workspace: of }, { kind: "app", app: CodingApp });
+	const path = pathOf(workspace);
 	const origin = `http://127.0.0.1:${server.port}`;
 
 	/** Opens the panel's page in a tab, on the chat, then two pages of the site, the first page in front. */
@@ -136,5 +148,14 @@ export async function start(t: TestContext) {
 
 		return { panel, page };
 	};
-	return { url, server, browser, agent, open, user, workspace, origin };
+	/** Shows `to` in the panel's Pi without loading it anew, as a click on a session does. */
+	const show = (panel: Page, to: string) =>
+		panel
+			.frameLocator("#pi")
+			.locator("body")
+			.evaluate((_body, address) => {
+				history.pushState(null, "", address);
+				dispatchEvent(new PopStateEvent("popstate"));
+			}, to);
+	return { url, server, browser, agent, harness, session, pathOf, path, show, open, user, workspace, origin };
 }

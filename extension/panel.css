@@ -14,5 +14,6 @@ select, button, input { font: inherit; }
 #activity:empty { display: none; }
 #approval { padding: 10px; border-bottom: 2px solid light-dark(#b26a00, #ffb74d); background: light-dark(#fff6e5, #33270f); }
 #approval p { margin: 0 0 8px; overflow-wrap: anywhere; white-space: pre-wrap; max-height: 9em; overflow: auto; }
+#approval #approval-chat { opacity: .7; max-height: 2.6em; }
 #approval-title { font-weight: 600; }
 #approval button { margin: 0 4px 4px 0; }

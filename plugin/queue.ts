@@ -18,15 +18,15 @@ const READ_MS = 30_000;
 /** A person may have to say yes first (the extension waits two minutes for it), then the page loads. */
 const WRITE_MS = 140_000;
 
-/** One session's requests, shared by its worker's and its pages' objects. In memory only: page content is never stored here. */
+/** Every session's requests, shared by the workers' and the pages' objects. In memory only: page content is never stored here. */
 export const Queue = sidebarPlugin.local("queue", {
 	version: 1,
-	params: { session: SessionId },
+	params: {},
 	members: {
 		waiting: Waiting,
-		ask: method(Request, str()),
-		accept: method(obj({ id: str() }), bool()),
-		answer: method(obj({ id: str(), ok: bool(), body: str() })),
+		ask: method(obj({ session: SessionId, request: Request }), str()),
+		accept: method(obj({ id: str(), session: SessionId }), bool()),
+		answer: method(obj({ id: str(), session: SessionId, ok: bool(), body: str() })),
 	},
 });
 
@@ -56,16 +56,15 @@ export function serveQueue(host: FacetHost<PiRoamPrincipal>): void {
 		);
 		return {
 			waiting: self.derive([waiting], ([rows]) => rows),
-			ask: async (request, ctx) => {
+			ask: async ({ session, request }, ctx) => {
 				const id = crypto.randomUUID();
 				const done = Promise.withResolvers<string>();
-				const closed =
-					"Chrome's sidebar isn't open on this chat. Ask the person to open this session in the sidebar.";
+				const closed = "Chrome's sidebar isn't open and connected. Ask the person to open it, on any chat.";
 				const entry: Pending = { done, timer: failLater(id, ACCEPT_MS, closed) };
 				const stop = () => done.reject(failure("Stopped."));
 				pending.set(id, entry);
 				ctx.abortSignal?.addEventListener("abort", stop, { once: true });
-				waiting.set([...waiting.value, { id, request, taken: false }]);
+				waiting.set([...waiting.value, { id, session, request, taken: false }]);
 				try {
 					return await done.promise;
 				} finally {
@@ -75,9 +74,9 @@ export function serveQueue(host: FacetHost<PiRoamPrincipal>): void {
 					over(id);
 				}
 			},
-			accept: async ({ id }) => {
+			accept: async ({ id, session }) => {
 				const entry = pending.get(id);
-				const one = waiting.value.find((each) => each.id === id);
+				const one = waiting.value.find((each) => each.id === id && each.session === session);
 				if (entry === undefined || one === undefined || one.taken) return false;
 				clearTimeout(entry.timer);
 				const reads = one.request.action === "tabs" || one.request.action === "read";
@@ -85,7 +84,8 @@ export function serveQueue(host: FacetHost<PiRoamPrincipal>): void {
 				waiting.set(waiting.value.map((each) => (each.id === id ? { ...each, taken: true } : each)));
 				return true;
 			},
-			answer: async ({ id, ok, body }) => {
+			answer: async ({ id, session, ok, body }) => {
+				if (!waiting.value.some((one) => one.id === id && one.session === session)) return null;
 				const done = pending.get(id)?.done;
 				if (ok) done?.resolve(body);
 				else done?.reject(failure(body));

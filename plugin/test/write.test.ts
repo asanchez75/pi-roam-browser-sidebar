@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/pi-roam/v1";
 import { start } from "./setup.ts";
 
 it("acts in the browser as the person's switches and answers allow", async (t) => {
@@ -69,19 +70,16 @@ it("acts in the browser as the person's switches and answers allow", async (t) =
 	assert.deepEqual(server.errors, []);
 });
 
-it("drops a question once the chat stops waiting for it", async (t) => {
-	const { agent, open } = await start(t);
+it("drops a question once its agent is gone, not when another page shows", async (t) => {
+	const { agent, harness, open, show } = await start(t);
 	const { panel, page } = await open();
 	void agent('interact({ op: "click", selector: "#b" })').catch(() => {});
-	await panel.locator("#approval").waitFor({ state: "visible", timeout: 10_000 });
-	// The person opens something else in the sidebar.
-	await panel
-		.frameLocator("#pi")
-		.locator("body")
-		.evaluate(() => {
-			history.pushState(null, "", "/");
-			dispatchEvent(new PopStateEvent("popstate"));
-		});
-	await panel.locator("#approval").waitFor({ state: "hidden", timeout: 10_000 });
+	const question = panel.locator("#approval");
+	await question.waitFor({ state: "visible", timeout: 10_000 });
+	await show(panel, "/");
+	await new Promise((resolve) => setTimeout(resolve, 1_500));
+	assert.equal(await question.isVisible(), true);
+	await harness.close(context);
+	await question.waitFor({ state: "hidden", timeout: 10_000 });
 	assert.equal(await page.title(), "Fixture");
 });

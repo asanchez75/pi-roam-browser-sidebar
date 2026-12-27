@@ -1,8 +1,8 @@
 {
 	"name": "pi-roam-sidebar",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"private": true,
-	"description": "Shows Pi in Chrome's sidebar and lets the chat open there read and use the tabs you share.",
+	"description": "Shows Pi in Chrome's sidebar and lets your sessions read and use the tabs you share.",
 	"keywords": [
 		"pi-roam-plugin"
 	],

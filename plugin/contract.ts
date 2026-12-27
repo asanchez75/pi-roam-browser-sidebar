@@ -3,6 +3,7 @@ import {
 	bool,
 	int,
 	method,
+	nul,
 	obj,
 	oneOf,
 	opt,
@@ -10,6 +11,7 @@ import {
 	SessionId,
 	type Static,
 	str,
+	union,
 } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { sidebarPlugin } from "./plugin.ts";
@@ -46,20 +48,30 @@ export const Request = obj({
 export type Request = Static<typeof Request>;
 
 /** The requests the agent waits for; `taken` once a sidebar works on it. One that leaves the list is over. */
-export const Waiting = arr(obj({ id: str(), request: Request, taken: bool() }));
+export const Waiting = arr(obj({ id: str(), session: SessionId, request: Request, taken: bool() }));
 
-/** A session's way to the sidebar showing it: its worker asks, the owner's page there accepts and answers. */
+/** A session's way to the sidebar: its worker asks. */
 export const Sidebar = sidebarPlugin.remote("sidebar", {
 	version: 1,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { waiting: Waiting },
 	methods: {
 		/** The agent's request, answered as JSON. */
 		ask: method(Request, str()),
-		/** True for the one page that takes the request. */
-		accept: method(obj({ id: str() }), bool()),
-		answer: method(obj({ id: str(), ok: bool(), body: str() })),
+	},
+});
+
+/** Every session's requests, for the owner alone: the page in the sidebar accepts and answers them, whatever it shows. */
+export const Requests = sidebarPlugin.remote("requests", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { waiting: Waiting },
+	methods: {
+		/** The asking session's name, for the one page that takes the request; else null. */
+		accept: method(obj({ id: str(), session: SessionId }), union([nul(), str()])),
+		answer: method(obj({ id: str(), session: SessionId, ok: bool(), body: str() })),
 	},
 });

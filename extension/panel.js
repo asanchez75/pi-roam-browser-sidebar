@@ -51,6 +51,7 @@ $("connect").addEventListener("submit", async (event) => {
 });
 
 frame.addEventListener("load", () => {
+	void leave(shown);
 	setConnected(false);
 	leaving?.();
 	// The new page may have said it is connected before its load ended: ask again.
@@ -116,7 +117,13 @@ window.addEventListener("message", async (event) => {
 	if (event.source !== frame.contentWindow || event.origin !== origin) return;
 	const message = event.data;
 	if (message?.type === "sidebar:at" && typeof message.path === "string") {
+		shown = message.session;
+		asked = false;
 		await chrome.storage.local.set({ path: message.path });
+		return;
+	}
+	if (message?.type === "sidebar:left") {
+		await leave(message.session);
 		return;
 	}
 	if (message?.type === "sidebar:connected") {
@@ -135,20 +142,56 @@ window.addEventListener("message", async (event) => {
 	if (message?.type !== "sidebar:ask" || typeof message.id !== "string") return;
 	let answer;
 	try {
-		answer = { ok: true, value: await run(message.request, message.id) };
+		answer = { ok: true, value: await run(message.request, message) };
 	} catch (error) {
 		answer = { ok: false, error: error instanceof Error ? error.message : String(error) };
 	}
 	frame.contentWindow.postMessage({ type: "sidebar:answer", id: message.id, answer }, origin);
 });
 
-/** The tabs the person shares now, read at each request so a change of the switch holds at once. */
-async function shared() {
+/** The session whose chat shows here, and whether it used the browser since it does. */
+let shown;
+let asked = false;
+
+/**
+ * The tab `session` works in when it names none: for the chat shown here, the one in front; for one in the background,
+ * the one it last worked in, or that was in front when the person left its chat, so it doesn't follow them around.
+ */
+async function frontOf(session) {
+	if (session === shown) return inFront();
+	const key = `tab:${session}`;
+	const { [key]: kept } = await chrome.storage.session.get(key);
+	return kept === undefined ? inFront() : chrome.tabs.get(kept).catch(() => undefined);
+}
+
+async function inFront() {
+	const { id: windowId } = await chrome.windows.getCurrent();
+	const [active] = await chrome.tabs.query({ active: true, windowId });
+	return active;
+}
+
+/** Keeps the tab `session` works in, for all the sidebars of this Chrome until it quits. */
+function keepTab(session, tab) {
+	if (session === shown) asked = true;
+	return chrome.storage.session.set({ [`tab:${session}`]: tab });
+}
+
+/** The person left `session`'s chat: unless it worked in a tab meanwhile, the one in front stays its own. */
+async function leave(session) {
+	if (session === undefined || session !== shown) return;
+	// At once: the next chat may already be on its way.
+	shown = undefined;
+	if (asked) return;
+	const front = await inFront();
+	if (front !== undefined) await keepTab(session, front.id);
+}
+
+/** The tabs the person shares with `session` now, read at each request so a change of the switch holds at once. */
+async function shared(session) {
 	notCut();
 	const mode = $("scope").value;
 	if (mode === "off") throw new Error("The person has turned off tab reading in the sidebar.");
-	const { id: windowId } = await chrome.windows.getCurrent();
-	const tabs = await chrome.tabs.query(mode === "all" ? {} : { active: true, windowId });
+	const tabs = mode === "all" ? await chrome.tabs.query({}) : [await frontOf(session)].filter(Boolean);
 	return tabs.filter((tab) => !tab.incognito);
 }
 
@@ -156,15 +199,16 @@ function notCut() {
 	if (cut) throw new Error("The person disconnected the sidebar.");
 }
 
-async function run(request, id) {
-	const tabs = await shared();
+async function run(request, by) {
+	const { session } = by;
+	const tabs = await shared(session);
 	if (request.action === "tabs") {
 		return tabs.map((tab) => ({ tab: tab.id, title: tab.title ?? "", url: plain(tab.url), active: tab.active }));
 	}
-	if (request.action === "interact") return interact(request, tabs, id);
-	if (request.action === "navigate") return navigate(request, tabs, id);
+	if (request.action === "interact") return interact(request, tabs, by);
+	if (request.action === "navigate") return navigate(request, tabs, by);
 	if (request.action !== "read") throw new Error("Unknown request");
-	const tab = await tabOf(request, tabs);
+	const tab = await tabOf(request, tabs, session);
 	if (tab.discarded) throw new Error("That tab is asleep. Ask the person to open it.");
 	note(`Pi read: ${tab.title}`);
 	let results;
@@ -187,15 +231,21 @@ async function run(request, id) {
 	return { tab: tab.id, title: tab.title ?? "", url: plain(tab.url), content: content.slice(0, LIMIT) };
 }
 
-async function tabOf(request, tabs) {
-	const tab = request.tab === undefined ? await activeOf(tabs) : tabs.find(({ id }) => id === request.tab);
-	if (!tab) throw new Error("That tab isn't shared. The person can choose \"all tabs\" in the sidebar.");
+async function tabOf(request, tabs, session) {
+	const wanted = request.tab ?? (await frontOf(session))?.id;
+	if (wanted === undefined) {
+		throw new Error("The tab this chat worked in is closed. Open one, or ask the person to open this chat on a tab.");
+	}
+	const tab = tabs.find(({ id }) => id === wanted);
+	if (tab) await keepTab(session, tab.id);
+	else throw new Error("That tab isn't shared. The person can choose \"all tabs\" in the sidebar.");
 	return tab;
 }
 
 /** Clicks, types or edits in a tab, once the person allows it. */
-async function interact(request, tabs, id) {
-	const tab = await tabOf(request, tabs);
+async function interact(request, tabs, by) {
+	const { session } = by;
+	const tab = await tabOf(request, tabs, session);
 	notPi(tab.url);
 	const { op, selector = null, value = null, attribute = null } = request;
 	const inPage = async (phase, expected = null) => {
@@ -223,9 +273,9 @@ async function interact(request, tabs, id) {
 	if (verb === undefined) throw new Error("Unknown action");
 	const detail = value !== null && !["press", "scroll"].includes(op) ? `${what}\nwith: ${value}` : what;
 	// Scrolling changes nothing: it needs write access, but no question.
-	await allowed({ id, title: `${verb} this on ${siteOf(tab.url)}?`, detail, site: siteOf(tab.url), quiet: op === "scroll" });
+	await allowed({ ...by, title: `${verb} this on ${siteOf(tab.url)}?`, detail, site: siteOf(tab.url), quiet: op === "scroll" });
 	// Again after the wait: still shared, still the same page.
-	const now = (await shared()).find((one) => one.id === tab.id);
+	const now = (await shared(session)).find((one) => one.id === tab.id);
 	if (!now || now.url !== tab.url) throw new Error("The tab changed while waiting. Read it again.");
 	note(`Pi: ${verb.toLowerCase()} ${what}`);
 	await inPage("do", what);
@@ -233,7 +283,8 @@ async function interact(request, tabs, id) {
 }
 
 /** Opens, moves, switches or closes tabs, once the person allows it. */
-async function navigate(request, tabs, id) {
+async function navigate(request, tabs, by) {
+	const { session } = by;
 	const { op } = request;
 	const { id: windowId } = await chrome.windows.getCurrent();
 	let url;
@@ -247,12 +298,14 @@ async function navigate(request, tabs, id) {
 		notPi(url.href);
 	}
 	if (op === "open") {
-		await allowed({ id, title: `Open a new tab at ${url.host}?`, detail: url.href, site: url.host });
+		await allowed({ ...by, title: `Open a new tab at ${url.host}?`, detail: url.href, site: url.host });
 		note(`Pi opened ${url.host}`);
-		const made = await chrome.tabs.create({ url: url.href, windowId });
+		// A chat in the background opens its tabs there too, and goes on in the new one.
+		const made = await chrome.tabs.create({ url: url.href, windowId, active: session === shown });
+		await keepTab(session, made.id);
 		return settled(made.id);
 	}
-	const tab = await tabOf(request, tabs);
+	const tab = await tabOf(request, tabs, session);
 	notPi(tab.url);
 	const title = {
 		go: `Go to ${url?.host} in this tab?`, back: "Go back in this tab?", forward: "Go forward in this tab?",
@@ -260,8 +313,8 @@ async function navigate(request, tabs, id) {
 	}[op];
 	if (title === undefined) throw new Error("Unknown action");
 	const detail = op === "go" ? `${tab.title}\n→ ${url.href}` : `${tab.title}\n${tab.url}`;
-	await allowed({ id, title, detail, site: url?.host ?? siteOf(tab.url) });
-	const now = (await shared()).find((one) => one.id === tab.id);
+	await allowed({ ...by, title, detail, site: url?.host ?? siteOf(tab.url) });
+	const now = (await shared(session)).find((one) => one.id === tab.id);
 	if (!now || now.url !== tab.url) throw new Error("The tab changed while waiting. List the tabs again.");
 	note(`Pi: ${op} ${tab.title}`);
 	if (op === "close") {
@@ -290,12 +343,12 @@ async function settled(tabId) {
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The sites the person allowed everything on, until the sidebar closes. */
+/** The sites the person allowed a session everything on, until the sidebar closes. */
 const sites = new Set();
 let line = Promise.resolve();
 
 /** Resolves once this action may go: by the switch, a site allowed before, or the person's yes; rejects otherwise. */
-async function allowed({ id, title, detail, site, quiet = false }) {
+async function allowed({ id, session, chat, title, detail, site, quiet = false }) {
 	const check = () => {
 		notCut();
 		if (cancelled.has(id)) throw new Error("Stopped.");
@@ -305,10 +358,10 @@ async function allowed({ id, title, detail, site, quiet = false }) {
 	// One question at a time, in order.
 	const turn = line.then(async () => {
 		check();
-		if (quiet || $("write").value === "free" || sites.has(site)) return;
-		const answer = await question(id, title, detail, site);
+		if (quiet || $("write").value === "free" || sites.has(`${session} ${site}`)) return;
+		const answer = await question(id, chat, title, detail, site);
 		notCut();
-		if (answer === "site") sites.add(site);
+		if (answer === "site") sites.add(`${session} ${site}`);
 		else if (answer !== "allow") {
 			throw new Error(answer === "deny" ? "The person said no. Don't try another way; ask them." : "Nobody answered in time.");
 		}
@@ -318,7 +371,7 @@ async function allowed({ id, title, detail, site, quiet = false }) {
 	return turn;
 }
 
-function question(id, title, detail, site) {
+function question(id, chat, title, detail, site) {
 	return new Promise((resolve) => {
 		const settle = (answer) => {
 			clearTimeout(timer);
@@ -328,9 +381,10 @@ function question(id, title, detail, site) {
 		};
 		const timer = setTimeout(() => settle("timeout"), 120_000);
 		asking = { id, settle };
+		$("approval-chat").textContent = `The chat “${chat || "untitled"}” asks:`;
 		$("approval-title").textContent = title;
 		$("approval-detail").textContent = detail;
-		$("allow-site").textContent = `Allow everything on ${site} for now`;
+		$("allow-site").textContent = `Allow this chat everything on ${site} for now`;
 		$("approval").hidden = false;
 	});
 }
@@ -356,11 +410,6 @@ function siteOf(url) {
 	} catch {
 		return "this page";
 	}
-}
-
-async function activeOf(tabs) {
-	const { id: windowId } = await chrome.windows.getCurrent();
-	return tabs.find((tab) => tab.active && tab.windowId === windowId);
 }
 
 /** An address without its query and fragment, where session ids and tokens ride. */
