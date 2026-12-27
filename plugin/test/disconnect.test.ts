@@ -44,6 +44,9 @@ it("connects and disconnects with one button that follows the real connection", 
 	await panel.reload();
 	await says("Disconnect");
 
+	assert.match(await agent("read({})"), /VISIBLE-TEXT/);
+	assert.match((await panel.locator("#activity").textContent()) ?? "", /Pi read/);
+
 	// Disconnect while a question waits: it is dropped, and the sign-in ends on the server too.
 	const click = agent('interact({ op: "click", selector: "#b" })');
 	await panel.locator("#approval").waitFor({ state: "visible", timeout: 10_000 });
@@ -52,6 +55,7 @@ it("connects and disconnects with one button that follows the real connection", 
 	await says("Connect");
 	await panel.locator("#link").waitFor({ state: "visible", timeout: 10_000 });
 	assert.equal(await panel.locator("#approval").isVisible(), false);
+	assert.equal(await panel.locator("#activity").textContent(), "");
 	assert.equal(await page.title(), "Fixture");
 	assert.equal(await signedIn(token), false);
 	assert.equal(await kept(), null);

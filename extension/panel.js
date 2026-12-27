@@ -85,8 +85,8 @@ async function disconnect() {
 	leaving = undefined;
 	button.disabled = false;
 	$("connect").hidden = false;
+	note("");
 	if (failed === undefined) {
-		note("Disconnected.");
 		$("link").focus();
 	} else {
 		$("error").textContent = `Your tabs are no longer shared, but this Chrome is still signed in (${failed}). Press Disconnect to try again.`;
