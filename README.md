@@ -4,8 +4,9 @@ Your Pi Roam chat in Chrome's side panel. The chat open there can read and act i
 
 ## Install
 
-1. `pi-roam plugin install /home/adam/claude-code/pi-roam-sidebar/plugin`
-2. In Chrome, open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick `extension/`.
+1. `pi-roam plugin install https://github.com/asanchez75/pi-roam-browser-sidebar.git`
+2. `git clone https://github.com/asanchez75/pi-roam-browser-sidebar.git`, then in Chrome open `chrome://extensions`, turn on
+   **Developer mode**, choose **Load unpacked** and pick the clone's `extension/` folder.
 3. Click the extension's button (or Alt+P). If Pi asks you to sign in: `pi-roam login --link`, press **Connect**, paste the link.
 
 A grey page in the sidebar means step 1 is missing: Pi refuses to be framed without the plugin.

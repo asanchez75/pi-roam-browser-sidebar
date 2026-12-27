@@ -1,0 +1,7 @@
+{
+	"name": "pi-roam-browser-sidebar",
+	"private": true,
+	"chord": {
+		"plugins": ["plugin"]
+	}
+}
