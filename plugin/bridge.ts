@@ -29,6 +29,30 @@ export function askExtension(id: string, request: Request): Promise<{ readonly o
 	});
 }
 
+/** Tells the sidebar whether this page is signed in and connected, now and when it asks; returns the stop. */
+export function tellConnected(connected: boolean): () => void {
+	const tell = () => window.parent.postMessage({ type: "sidebar:connected", connected }, EXTENSION_ORIGIN);
+	const heard = (event: MessageEvent) => {
+		if (event.source !== window.parent || event.origin !== EXTENSION_ORIGIN) return;
+		if (event.data?.type === "sidebar:hello") tell();
+	};
+	window.addEventListener("message", heard);
+	tell();
+	return () => window.removeEventListener("message", heard);
+}
+
+/** Calls `leave` when the person presses Disconnect in the sidebar, and tells it if that fails; returns the stop. */
+export function onDisconnect(leave: () => Promise<string | undefined>): () => void {
+	const heard = async (event: MessageEvent) => {
+		if (event.source !== window.parent || event.origin !== EXTENSION_ORIGIN) return;
+		if (event.data?.type !== "sidebar:sign-out") return;
+		const error = await leave();
+		if (error !== undefined) window.parent.postMessage({ type: "sidebar:sign-out-failed", error }, EXTENSION_ORIGIN);
+	};
+	window.addEventListener("message", heard);
+	return () => window.removeEventListener("message", heard);
+}
+
 /** Tells the sidebar which chat shows, so it opens there next time. */
 export function tellWhere(): void {
 	window.parent.postMessage({ type: "sidebar:at", path: location.pathname }, EXTENSION_ORIGIN);

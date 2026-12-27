@@ -1,15 +1,25 @@
 import { defineFacet, type SessionId, Translations } from "@earendil-works/pi-roam/v1";
-import { CheckRow, PublicIcon, useAction, useHeld } from "@earendil-works/pi-roam/v1/web";
+import {
+	CheckRow,
+	PageConnection,
+	PublicIcon,
+	pageHold,
+	useAction,
+	useHeld,
+	useRegistry,
+} from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
+import { signOut } from "@earendil-works/pi-roam/v1/web/sign-in";
 import { type ComposerButtonProps, composerPart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useEffectEvent, useRef } from "react";
-import { askExtension, cancelInExtension, framed, tellWhere } from "./bridge.ts";
+import { askExtension, cancelInExtension, framed, onDisconnect, tellConnected, tellWhere } from "./bridge.ts";
 import { ACTIONS, Sidebar, SidebarActionsKind, SidebarToolsKind, TOOLS } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { sidebarPlugin } from "./plugin.ts";
 
 export default defineFacet((_host, self) => {
 	self.contribute(Translations, messages.translations);
+	pageHold(self, Connected);
 	// The composer is there whenever a chat shows, at every width: it draws nothing, and carries the chat's requests.
 	composerPart(self, { slot: "below", part: sidebarPlugin.id("bridge"), component: Bridge });
 	switchesPage(self, SidebarToolsKind, {
@@ -37,6 +47,23 @@ export default defineFacet((_host, self) => {
 		hiddenLine: messages.message("actionsHidden"),
 	});
 });
+
+/** On every page inside the sidebar: its Connect button follows the connection, and its Disconnect signs out. */
+function Connected() {
+	return framed ? <Link /> : null;
+}
+
+function Link() {
+	const state = useRegistry(PageConnection);
+	const { overlap } = useAction(undefined);
+	const leave = useEffectEvent(async () => {
+		const left = await overlap((ctx) => signOut(ctx));
+		return left.kind === "failed" ? "Pi couldn't sign it out" : undefined;
+	});
+	useEffect(() => tellConnected(state === "connected"), [state]);
+	useEffect(() => onDisconnect(() => leave()), []);
+	return null;
+}
 
 function Bridge({ where }: ComposerButtonProps) {
 	// Only Pi inside the extension's sidebar can reach the tabs; a normal Pi tab leaves the requests to it.

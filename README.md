@@ -12,6 +12,9 @@ A grey page in the sidebar means step 1 is missing: Pi refuses to be framed with
 
 ## Use
 
+**Connect** becomes **Disconnect** while the sidebar is signed in and connected. Disconnect stops sharing tabs at once and
+signs this Chrome profile out of Pi, normal Pi tabs included; a new `pi-roam login --link` connects again.
+
 Open a session in the sidebar and ask about "this page". **Sees** chooses this tab (default), all tabs or nothing.
 
 **and** chooses what it does: acts if I say yes (default), acts freely, or only reads.

@@ -11,12 +11,19 @@ const {
 	path = "/",
 } = await chrome.storage.local.get(["origin", "scope", "write", "path"]);
 let origin = saved;
+/** Whether the framed Pi says it is signed in and connected; every page it loads starts as not. */
+let connected = false;
+/** After Disconnect, no tab is shared until the person connects again, whatever the framed page does. */
+let cut = false;
+/** Settles the sign-out under way: with nothing once Pi's page loaded again, else with why it failed. */
+let leaving;
 
 $("scope").value = scope;
 $("scope").addEventListener("change", () => chrome.storage.local.set({ scope: $("scope").value }));
 $("write").value = write;
 $("write").addEventListener("change", () => chrome.storage.local.set({ write: $("write").value }));
 $("connect-open").addEventListener("click", () => {
+	if (connected) return disconnect();
 	$("connect").hidden = !$("connect").hidden;
 	if (!$("connect").hidden) $("link").focus();
 });
@@ -35,12 +42,56 @@ $("connect").addEventListener("submit", async (event) => {
 		$("error").textContent = "Only a Pi on this computer works (http://127.0.0.1 or http://localhost).";
 		return;
 	}
+	cut = false;
 	origin = url.origin;
 	await chrome.storage.local.set({ origin, path: "/" });
 	$("link").value = "";
 	$("connect").hidden = true;
 	show(url.href);
 });
+
+frame.addEventListener("load", () => {
+	setConnected(false);
+	leaving?.();
+	// The new page may have said it is connected before its load ended: ask again.
+	frame.contentWindow.postMessage({ type: "sidebar:hello" }, origin);
+});
+
+function setConnected(value) {
+	connected = value;
+	$("connect-open").textContent = value ? "Disconnect" : "Connect";
+	$("connect-open").title = value ? "Sign this Chrome out of Pi and stop sharing tabs" : "";
+	if (value && !cut) $("connect").hidden = true;
+}
+
+/** Stops sharing at once, then has Pi end this browser's sign-in, so a new link is needed to come back. */
+async function disconnect() {
+	const button = $("connect-open");
+	button.disabled = true;
+	cut = true;
+	sites.clear();
+	asking?.settle("cancel");
+	$("error").textContent = "";
+	// The agent hears why its question ended before the sign-out closes the page's link.
+	await pause(200);
+	const failed = await new Promise((resolve) => {
+		const timer = setTimeout(() => resolve("Pi didn't answer"), 10_000);
+		leaving = (why) => {
+			clearTimeout(timer);
+			resolve(why);
+		};
+		frame.contentWindow.postMessage({ type: "sidebar:sign-out" }, origin);
+	});
+	leaving = undefined;
+	button.disabled = false;
+	$("connect").hidden = false;
+	if (failed === undefined) {
+		note("Disconnected.");
+		$("link").focus();
+	} else {
+		$("error").textContent = `Your tabs are no longer shared, but this Chrome is still signed in (${failed}). Press Disconnect to try again.`;
+	}
+}
 
 function show(url) {
 	// A link differing only in its fragment would not load again: start from an empty frame.
@@ -68,6 +119,14 @@ window.addEventListener("message", async (event) => {
 		await chrome.storage.local.set({ path: message.path });
 		return;
 	}
+	if (message?.type === "sidebar:connected") {
+		setConnected(message.connected === true);
+		return;
+	}
+	if (message?.type === "sidebar:sign-out-failed") {
+		leaving?.(String(message.error));
+		return;
+	}
 	if (message?.type === "sidebar:cancel") {
 		cancelled.add(message.id);
 		if (asking?.id === message.id) asking.settle("cancel");
@@ -85,11 +144,16 @@ window.addEventListener("message", async (event) => {
 
 /** The tabs the person shares now, read at each request so a change of the switch holds at once. */
 async function shared() {
+	notCut();
 	const mode = $("scope").value;
 	if (mode === "off") throw new Error("The person has turned off tab reading in the sidebar.");
 	const { id: windowId } = await chrome.windows.getCurrent();
 	const tabs = await chrome.tabs.query(mode === "all" ? {} : { active: true, windowId });
 	return tabs.filter((tab) => !tab.incognito);
+}
+
+function notCut() {
+	if (cut) throw new Error("The person disconnected the sidebar.");
 }
 
 async function run(request, id) {
@@ -233,6 +297,7 @@ let line = Promise.resolve();
 /** Resolves once this action may go: by the switch, a site allowed before, or the person's yes; rejects otherwise. */
 async function allowed({ id, title, detail, site, quiet = false }) {
 	const check = () => {
+		notCut();
 		if (cancelled.has(id)) throw new Error("Stopped.");
 		if ($("write").value === "off") throw new Error("The person lets you read only. They can change it in the sidebar.");
 	};
@@ -242,6 +307,7 @@ async function allowed({ id, title, detail, site, quiet = false }) {
 		check();
 		if (quiet || $("write").value === "free" || sites.has(site)) return;
 		const answer = await question(id, title, detail, site);
+		notCut();
 		if (answer === "site") sites.add(site);
 		else if (answer !== "allow") {
 			throw new Error(answer === "deny" ? "The person said no. Don't try another way; ask them." : "Nobody answered in time.");
