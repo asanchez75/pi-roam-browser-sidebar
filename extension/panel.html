@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pi Roam</title>
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header>
+  <label>Sees
+    <select id="scope">
+      <option value="active">this tab</option>
+      <option value="all">all tabs</option>
+      <option value="off">nothing</option>
+    </select>
+  </label>
+  <label>and
+    <select id="write">
+      <option value="ask">acts if I say yes</option>
+      <option value="free">acts freely</option>
+      <option value="off">only reads</option>
+    </select>
+  </label>
+  <button id="connect-open" type="button">Connect</button>
+</header>
+<section id="approval" role="alertdialog" aria-labelledby="approval-title" hidden>
+  <p id="approval-title"></p>
+  <p id="approval-detail"></p>
+  <button id="allow" type="button">Allow</button>
+  <button id="allow-site" type="button"></button>
+  <button id="deny" type="button">Don't allow</button>
+</section>
+<span id="activity" role="status"></span>
+<form id="connect" hidden>
+  <p>In a terminal, run <code>pi-roam login --link</code> and paste the link it prints.</p>
+  <input id="link" type="text" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:8799/…" aria-label="Sign-in link">
+  <button type="submit">Connect</button>
+  <p id="error" role="alert"></p>
+</form>
+<iframe id="pi" title="Pi Roam chat" allow="clipboard-write; microphone"></iframe>
+<script type="module" src="panel.js"></script>
+</body>
+</html>
