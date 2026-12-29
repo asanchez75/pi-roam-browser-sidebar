@@ -1,9 +1,25 @@
 // Runs inside a page (chrome.scripting, isolated world): must be self-contained. Never changes the page.
 export function readFrame({ format, selector }) {
 	const SECRET = /pass|secret|token|csrf|otp|cvc|cvv|card/i;
+	// Shadow roots, closed ones too: what they hold is on the page like the rest.
+	const shadowOf = (host) =>
+		(host instanceof HTMLElement ? globalThis.chrome?.dom?.openOrClosedShadowRoot(host) : null) ?? host.shadowRoot ?? null;
+	const shadowsIn = (from) =>
+		[...from.querySelectorAll("*")].flatMap((host) => {
+			const root = shadowOf(host);
+			return root ? [root, ...shadowsIn(root)] : [];
+		});
+	/** `host >>> inner` goes into host's shadow root; a plain selector goes into all of them if the page itself has no match. */
+	const findAll = (wanted) => {
+		const [first, ...inner] = wanted.match(/(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?!>>>)[\s\S])+|>>>/g)?.filter((part) => part !== ">>>") ?? [""];
+		let found = [...document.querySelectorAll(first)];
+		if (found.length === 0 && inner.length === 0) found = shadowsIn(document).flatMap((root) => [...root.querySelectorAll(first)]);
+		for (const part of inner) found = found.flatMap((host) => [...(shadowOf(host)?.querySelectorAll(part) ?? [])]);
+		return found;
+	};
 	let roots;
 	try {
-		roots = selector ? [...document.querySelectorAll(selector)].slice(0, 50) : [document.documentElement];
+		roots = selector ? findAll(selector).slice(0, 50) : [document.documentElement];
 	} catch {
 		return { error: `Invalid CSS selector: ${selector}` };
 	}
@@ -13,21 +29,31 @@ export function readFrame({ format, selector }) {
 		SECRET.test(`${el.name} ${el.id} ${el.autocomplete}`);
 
 	if (format === "controls") {
-		if (window !== window.top) return null; // actions reach the page itself, not its embedded frames
-		const single = (sel) => document.querySelectorAll(sel).length === 1;
 		const pathOf = (el) => {
+			const root = el.getRootNode();
+			return root instanceof ShadowRoot ? `${pathOf(root.host)} >>> ${within(el, root)}` : within(el, root);
+		};
+		const within = (el, root) => {
+			const single = (sel) => root.querySelectorAll(sel).length === 1;
 			if (el.id && single(`#${CSS.escape(el.id)}`)) return `#${CSS.escape(el.id)}`;
 			for (const name of ["data-testid", "name", "aria-label"]) {
 				const held = el.getAttribute(name);
 				const sel = held && `${el.localName}[${name}=${JSON.stringify(held)}]`;
 				if (sel && single(sel)) return sel;
 			}
-			if (el === document.body || !el.parentElement) return el.localName;
-			const at = [...el.parentElement.children].indexOf(el) + 1;
-			return `${pathOf(el.parentElement)} > ${CSS.escape(el.localName)}:nth-child(${at})`;
+			if (el === document.body || el === document.documentElement) return el.localName;
+			const at = [...el.parentNode.children].indexOf(el) + 1;
+			// At the top of a shadow root there is no parent element to start from.
+			if (!el.parentElement) return `${CSS.escape(el.localName)}:nth-child(${at}):not(* > *)`;
+			return `${within(el.parentElement, root)} > ${CSS.escape(el.localName)}:nth-child(${at})`;
 		};
 		const wanted = "a[href], button, input, select, textarea, summary, [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [contenteditable=''], [contenteditable=true]";
-		const all = new Set(roots.flatMap((el) => [...(el.matches(wanted) ? [el] : []), ...el.querySelectorAll(wanted)]));
+		const all = new Set();
+		const collect = (el) => {
+			if (el.matches(wanted)) all.add(el);
+			for (const child of [...(shadowOf(el)?.children ?? []), ...el.children]) collect(child);
+		};
+		roots.forEach(collect);
 		const lines = [...all]
 			.filter((el) => el.type !== "hidden" && el.getClientRects().length > 0)
 			.slice(0, 500)
@@ -42,7 +68,18 @@ export function readFrame({ format, selector }) {
 		return { url: location.href, content: lines.join("\n"), matches: lines.length };
 	}
 	if (format === "text") {
-		const content = roots.map((el) => (el === document.documentElement ? document.body : el)?.innerText ?? "").join("\n\n");
+		// innerText leaves out shadow roots: theirs follows.
+		const shadowText = (root) =>
+			[...root.childNodes]
+				.map((node) => (node instanceof HTMLElement ? (node.checkVisibility() ? node.innerText : "") : node.nodeType === Node.TEXT_NODE && root.host.checkVisibility() ? node.data.trim() : ""))
+				.filter(Boolean)
+				.join("\n");
+		const content = roots
+			.map((el) => (el === document.documentElement ? document.body : el))
+			.filter(Boolean)
+			.flatMap((el) => [el.innerText ?? "", ...[shadowOf(el)].filter(Boolean).flatMap((own) => [own, ...shadowsIn(own)]).map(shadowText), ...shadowsIn(el).map(shadowText)])
+			.filter((text) => text !== "")
+			.join("\n\n");
 		return { url: location.href, content, matches: roots.length };
 	}
 	const DROP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "LINK"]);
@@ -63,8 +100,8 @@ export function readFrame({ format, selector }) {
 			out.textContent = sensitive(node) ? "[hidden]" : node.value;
 			return out;
 		}
-		// Open shadow roots are part of what the person sees.
-		for (const child of [...(node.shadowRoot?.childNodes ?? []), ...node.childNodes]) {
+		// Shadow roots are part of what the person sees.
+		for (const child of [...(shadowOf(node)?.childNodes ?? []), ...node.childNodes]) {
 			const made = copy(child);
 			if (made) out.append(made);
 		}

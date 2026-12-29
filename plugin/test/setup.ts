@@ -38,9 +38,32 @@ async function pluginRoot(t: TestContext) {
 	return root;
 }
 
+/** Logs, in the title, each event with whether it is real. */
+const LOG = `<script>const log = (name) => (event) => { document.title += " " + name + ":" + (event.key ?? "") + event.isTrusted; };</script>`;
+/** Web components, one closed inside an open one, and a frame of another site. */
+const PARTS = `<!doctype html><title>Parts</title>${LOG}<style>iframe { margin: 40px; border: 7px solid; padding: 9px }</style>
+<input id="top" aria-label="Top"><div id="cover" style="position:relative"><button id="under">Under</button>
+<div style="position:absolute;inset:0;background:red"></div></div><x-open></x-open><div style="height:1500px"></div>
+<iframe src="FRAME" width="400" height="200"></iframe><script>
+customElements.define("x-closed", class extends HTMLElement { constructor() { super();
+	const root = this.attachShadow({ mode: "closed" });
+	root.innerHTML = "<p>CLOSED-TEXT</p><style>p{}</style><div><button>Deep</button></div><input type=password id=secret value=HUNTER3>";
+	root.querySelector("button").onclick = log("deep"); } });
+customElements.define("x-open", class extends HTMLElement { constructor() { super();
+	this.attachShadow({ mode: "open" }).innerHTML = "<button>First</button><x-closed></x-closed>";
+	this.shadowRoot.querySelector("button").onclick = log("first"); } });
+</script>`;
+const INNER = `<!doctype html><title>Inner</title><div style="height:600px"></div><button id="in">Inside</button>
+<input id="field" aria-label="Field"><input id="next"><input id="pin" type="password"><script>
+document.getElementById("in").onclick = (event) => { event.target.textContent = "Inside " + event.isTrusted; };
+</script>`;
+
 async function site(t: TestContext) {
 	const server = createServer((request, response) => {
 		response.setHeader("Content-Type", "text/html");
+		if (request.url === "/parts")
+			return response.end(PARTS.replace("FRAME", `http://localhost:${request.socket.localPort}/inner`));
+		if (request.url === "/inner") return response.end(INNER);
 		response.end(
 			request.url?.startsWith("/other")
 				? "<!doctype html><title>Other</title><p>OTHER-TAB-TEXT</p>"

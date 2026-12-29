@@ -1,4 +1,5 @@
-import { actInPage } from "./act-page.js";
+import { actInPage, relayPoint, sendPoint } from "./act-page.js";
+import { click, keyOf, press, type, withInput } from "./real-input.js";
 import { readFrame } from "./read-page.js";
 
 const $ = (id) => document.getElementById(id);
@@ -8,8 +9,9 @@ const {
 	origin: saved = "http://127.0.0.1:8799",
 	scope = "active",
 	write = "ask",
+	real = false,
 	path = "/",
-} = await chrome.storage.local.get(["origin", "scope", "write", "path"]);
+} = await chrome.storage.local.get(["origin", "scope", "write", "real", "path"]);
 let origin = saved;
 /** Whether the framed Pi says it is signed in and connected; every page it loads starts as not. */
 let connected = false;
@@ -22,6 +24,8 @@ $("scope").value = scope;
 $("scope").addEventListener("change", () => chrome.storage.local.set({ scope: $("scope").value }));
 $("write").value = write;
 $("write").addEventListener("change", () => chrome.storage.local.set({ write: $("write").value }));
+$("real").checked = real;
+$("real").addEventListener("change", () => chrome.storage.local.set({ real: $("real").checked }));
 $("connect-open").addEventListener("click", () => {
 	if (connected) return disconnect();
 	$("connect").hidden = !$("connect").hidden;
@@ -221,12 +225,12 @@ async function run(request, by) {
 	} catch (error) {
 		throw new Error(`Chrome doesn't let extensions read this page (${error.message}).`);
 	}
-	const frames = results.map(({ result }) => result).filter(Boolean);
+	const frames = results.flatMap(({ result, frameId }) => (result ? [{ ...result, frameId }] : []));
 	const failed = frames.find(({ error }) => error);
 	if (failed) throw new Error(failed.error);
 	const content = frames
 		.filter((each) => each.content.trim() !== "")
-		.map((each, at) => (at === 0 ? each.content : `\n\n[embedded frame ${plain(each.url)}]\n${each.content}`))
+		.map((each) => (each.frameId === 0 ? each.content : `\n\n[embedded frame ${each.frameId}: ${plain(each.url)}]\n${each.content}`))
 		.join("");
 	return { tab: tab.id, title: tab.title ?? "", url: plain(tab.url), content: content.slice(0, LIMIT) };
 }
@@ -247,39 +251,84 @@ async function interact(request, tabs, by) {
 	const { session } = by;
 	const tab = await tabOf(request, tabs, session);
 	notPi(tab.url);
-	const { op, selector = null, value = null, attribute = null } = request;
+	const { op, selector = null, value = null, attribute = null, frame: frameId = 0 } = request;
+	const stroke = op === "press" ? keyOf(value ?? "Enter") : null;
+	// The frame first; once described, that very document, so nothing loaded there since is touched.
+	let target = { tabId: tab.id, frameIds: [frameId] };
 	const inPage = async (phase, expected = null) => {
 		let results;
 		try {
 			results = await chrome.scripting.executeScript({
-				target: { tabId: tab.id },
+				target,
 				func: actInPage,
-				args: [{ phase, op, selector, value, attribute, expected }],
+				args: [{ phase, op, selector, value, attribute, expected, stroke }],
 			});
 		} catch (error) {
+			if (/No document with id/i.test(error.message)) throw new Error("The page changed since this was asked. Read it again.");
 			// The click itself may have taken the page away.
 			if (phase === "do" && /removed|closed|No frame/i.test(error.message)) return {};
 			throw new Error(`Chrome doesn't let extensions change this page (${error.message}).`);
 		}
 		const result = results[0]?.result;
 		if (result?.error) throw new Error(result.error);
+		if (phase === "describe") target = { tabId: tab.id, documentIds: [results[0].documentId] };
 		return result ?? {};
 	};
-	const { what } = await inPage("describe");
+	const { what, origin: from, url: at } = await inPage("describe");
+	notPi(at);
+	notPi(from);
+	const outer = siteOf(tab.url);
+	// An embedded frame is asked about, and allowed, as the site it comes from.
+	const site = frameId === 0 ? outer : from === "null" ? `an unnamed frame in ${outer}` : siteOf(from);
 	const verb = {
 		click: "Click", fill: "Fill in", press: `Press ${value ?? "Enter"} in`, scroll: "Scroll to",
 		set_text: "Replace the text of", set_html: "Replace the content of", set_attribute: `Set ${attribute} on`, remove: "Remove",
 	}[op];
 	if (verb === undefined) throw new Error("Unknown action");
-	const detail = value !== null && !["press", "scroll"].includes(op) ? `${what}\nwith: ${value}` : what;
+	const where = frameId === 0 ? what : `${what}\nin a frame of ${outer}`;
+	const detail = value !== null && !["press", "scroll"].includes(op) ? `${where}\nwith: ${value}` : where;
 	// Scrolling changes nothing: it needs write access, but no question.
-	await allowed({ ...by, title: `${verb} this on ${siteOf(tab.url)}?`, detail, site: siteOf(tab.url), quiet: op === "scroll" });
+	await allowed({ ...by, title: `${verb} this on ${site}?`, detail, site, quiet: op === "scroll" });
 	// Again after the wait: still shared, still the same page.
 	const now = (await shared(session)).find((one) => one.id === tab.id);
 	if (!now || now.url !== tab.url) throw new Error("The tab changed while waiting. Read it again.");
 	note(`Pi: ${verb.toLowerCase()} ${what}`);
-	await inPage("do", what);
-	return settled(tab.id);
+	// Chrome delivers real input only to the tab in front of its window.
+	const input = $("real").checked && now.active && ["click", "fill", "press"].includes(op) ? "real" : "simulated";
+	if (input === "simulated") {
+		await inPage("do", what);
+		return { ...(await settled(tab.id)), input };
+	}
+	const way = await withInput(tab.id, async (send) => {
+		const ready = await inPage("ready", what);
+		if (ready.way === "none" || ready.way === "simulated") return ready.way;
+		let point = ready;
+		if (frameId !== 0) {
+			point = await inTopPage(tab.id, target, ready);
+			if (!point || (ready.way === "click" ? !point.shows : !point.focus)) {
+				throw new Error(`The embedded frame with ${what} is covered, out of view or without the focus.`);
+			}
+		}
+		// Last moment to stop.
+		notCut();
+		if (cancelled.has(by.id)) throw new Error("Stopped.");
+		if (ready.way === "click") await click(send, point);
+		else if (ready.way === "key") await press(send, stroke);
+		else await type(send, value ?? "");
+		return "real";
+	});
+	if (way === "simulated") await inPage("do", what);
+	return { ...(await settled(tab.id)), input: way === "simulated" ? way : input };
+}
+
+/** Where a point of an embedded frame is in the tab, and whether that frame shows there and has the focus. */
+async function inTopPage(tabId, target, { x = 0, y = 0 }) {
+	const nonce = crypto.randomUUID();
+	const [results] = await Promise.all([
+		chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: relayPoint, args: [{ nonce }], injectImmediately: true }),
+		chrome.scripting.executeScript({ target, func: sendPoint, args: [{ nonce, x, y }], injectImmediately: true }),
+	]);
+	return results.find(({ frameId }) => frameId === 0)?.result;
 }
 
 /** Opens, moves, switches or closes tabs, once the person allows it. */

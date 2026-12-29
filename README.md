@@ -25,8 +25,12 @@ others go on. With **this tab**, the chat shown means the tab in front; one in t
 in (or the one in front when you left it), and opens new tabs behind yours. Questions name the chat that asks and come one
 at a time. Closing the sidebar or pressing Disconnect stops them all.
 
+**real clicks and keys** (off by default) is for sites that ignore simulated ones, and for keys such as Tab, arrows and
+shortcuts. Chrome shows a debugging banner while Pi acts. It works in the tab in front of its window, not while developer
+tools are open on it; other tabs, and fields such as dates and lists, get simulated input. Covered elements are refused.
+
 Reading: `tabs` (list) and `read` (text, HTML, or the page's controls). Acting: `interact` (click, fill, press, scroll,
-edit or remove elements) and `navigate` (open, go, back, forward, reload, activate, close). Chrome keeps extensions out
+edit or remove elements; also inside web components and embedded frames) and `navigate` (open, go, back, forward, reload, activate, close). Chrome keeps extensions out
 of its own pages and the Web Store; PDFs, canvas apps and sleeping tabs may give nothing.
 
 ## Safety
@@ -36,7 +40,10 @@ of its own pages and the Web Store; PDFs, canvas apps and sleeping tabs may give
 - Only this extension's fixed ID may frame Pi. Only a Pi on this computer can be connected.
 - Password, hidden and secret-looking fields are masked in HTML; addresses lose their query. Anything visible on the page
   is not masked.
-- Never, in any mode: typing passwords, one-time codes or card details, choosing files, Pi's own local pages, addresses
+- An embedded frame of another site is asked about, and allowed, under its own address.
+- The extension holds Chrome's `debugger` permission, a powerful one, for real clicks and keys only. It attaches just while
+  such an action runs, never when the switch is off.
+- Never, in any mode: pasting the clipboard, typing passwords, one-time codes or card details, choosing files, Pi's own local pages (framed ones too), addresses
   other than http(s).
 - "Allow this chat everything on <site>" is for that chat alone and lasts until the sidebar closes. "Acts freely" stays on until you change it.
 - What is read goes to your model provider and stays in the session's transcript.

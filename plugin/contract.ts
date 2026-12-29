@@ -39,6 +39,7 @@ export const Request = obj({
 	action: oneOf(...TOOLS, ...ACTIONS),
 	op: opt(oneOf(...INTERACT, ...NAVIGATE)),
 	tab: opt(int()),
+	frame: opt(int({ min: 0 })),
 	format: opt(oneOf("text", "html", "controls")),
 	selector: opt(str({ max: 1_000 })),
 	value: opt(str({ max: 50_000 })),

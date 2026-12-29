@@ -55,7 +55,8 @@ function readTool(session: SessionId) {
 		description:
 			"Reads a shared Chrome tab as it is now: the one in front, or `tab` from tabs. `format` text (default) is the " +
 			"visible text; html is the live DOM without scripts and styles; controls lists buttons, links and fields, each with the selector " +
-			"interact takes. `selector` (CSS) narrows it. Answers up to " +
+			"interact takes (`host >>> inner` reaches into a web component). An embedded frame's part starts with its number, " +
+			"interact's `frame`. `selector` narrows it. Answers up to " +
 			`${PAGE} characters from \`offset\`; \`next\` is the offset to go on from, absent at the end.`,
 		parameters: obj({
 			tab: opt(int()),
@@ -88,8 +89,20 @@ function readTool(session: SessionId) {
 	});
 }
 
-const After = obj({ tab: int(), title: str(), url: str(), closed: opt(bool()) });
-type After = { readonly tab: number; readonly title: string; readonly url: string; readonly closed?: boolean };
+const After = obj({
+	tab: int(),
+	title: str(),
+	url: str(),
+	closed: opt(bool()),
+	input: opt(oneOf("real", "simulated")),
+});
+type After = {
+	readonly tab: number;
+	readonly title: string;
+	readonly url: string;
+	readonly closed?: boolean;
+	readonly input?: "real" | "simulated";
+};
 
 /** Sends `request` to the sidebar; answers the tab as it is afterwards. */
 async function acted(session: SessionId, request: Request, context: Parameters<typeof chord>[1]) {
@@ -106,13 +119,16 @@ function interactTool(session: SessionId) {
 		name: agentTool(SidebarActionsKind.name, "interact"),
 		description:
 			"Acts in a shared Chrome tab (the one in front, or `tab`), on the one element `selector` matches: click; fill " +
-			'(`value`; an option\'s text for a select, "true" or "false" for a checkbox); press (`value` a key such as Enter); ' +
+			'(`value`; an option\'s text for a select, "true" or "false" for a checkbox); press (`value` a key such as Enter, ArrowDown or Control+a); ' +
 			"scroll (to `selector`, or by `value` pixels); set_text, set_html, set_attribute (`attribute`, `value`) and remove " +
-			"edit the page as shown, not the site. May wait for the person's yes. Answers the tab afterwards: read it to see " +
-			"what happened. After a no, stop and ask.",
+			"edit the page as shown, not the site. `frame` is the number read gives an embedded frame, " +
+			"for elements inside it. May wait for the person's yes. Answers the tab afterwards: read it to see what happened. " +
+			"`input` simulated means the site may have ignored it, and of keys only Enter does what the browser does for it; " +
+			"the person can turn on real clicks and keys in the sidebar. After a no, stop and ask.",
 		parameters: obj({
 			op: oneOf(...INTERACT),
 			tab: opt(int()),
+			frame: opt(int({ min: 0 })),
 			selector: opt(str({ max: 1_000 })),
 			value: opt(str({ max: 50_000 })),
 			attribute: opt(str({ max: 100 })),
