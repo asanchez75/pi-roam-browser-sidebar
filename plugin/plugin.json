@@ -1,7 +1,7 @@
 {
 	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
 	"name": "sidebar.tabs",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"title": "Chrome Sidebar",
 	"description": "Shows Pi in Chrome's sidebar and lets your sessions read and use the tabs you share.",
 	"requires": ["pi.chrome", "pi.harness", "pi.sessions", "pi.sign-in", "pi.transcript"]

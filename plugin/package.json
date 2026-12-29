@@ -1,6 +1,6 @@
 {
 	"name": "pi-roam-sidebar",
-	"version": "0.4.0",
+	"version": "0.5.0",
 	"private": true,
 	"description": "Shows Pi in Chrome's sidebar and lets your sessions read and use the tabs you share.",
 	"keywords": [

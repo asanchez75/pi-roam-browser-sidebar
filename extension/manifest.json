@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Pi Roam Sidebar",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Your Pi Roam chat beside the page, able to read and use the tabs you share.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAy/+a/UMHyb5R2UlNVnDASLb+CwQ8f4BAsC75Jm0XAYhyxK0cns5I/LEif4hXHdbXb69VuLkaHVOAJ8J9/mfXs+aTJBLxY30CP03D1gGlBuHy5WZZWBKExVfNB9aUdZ/M/chOQhZjP2VqLjbpanM9iL6bsBFFAQgKuJ9S8SZqqVJjc7xwDJVli8G6xCTGrjNauLpvulEtrnEOX7bPIHrUBlIegYoSlUxa4NfXhyg5lfNVJISJ+0jeVclwn151AfAb/4jzt/GAS/3RFpFgBUPe49IzyWB1hPrdEIz3TlkpQ1xgu+QEjBuwsVoLlVu7ReW8dS6oKfNpXes5wBuNBhSIYwIDAQAB",
   "minimum_chrome_version": "116",
